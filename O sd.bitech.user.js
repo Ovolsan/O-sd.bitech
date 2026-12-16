@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         О sd.bitech
 // @namespace    http://tampermonkey.net/
-// @version      20261115.4
+// @version      20261214.2
 // @description  Кнопка виходу біля користувача в профілі. Компактні списки заявок. Ярлики. Моніторинг нових заявок + Звук и Фильтры + Системные уведомления. Налаштування блоків заявки (ПКМ на «Зберегти»). Позначки й пінг пристроїв заявок (ПКМ у списку), пінг біля IP у «Клієнт → Мережа»
 // @author       Ovolsan
 // @match        *://sd.bitech.com.ua/*
@@ -174,12 +174,57 @@
                         if (actionType === 'more') return b.getAttribute('aria-label') === 'Інші дії' || b.classList.contains('p-splitbutton-dropdown');
                         return false;
                     });
-                    if (liveBtn) { liveBtn.click(); return; }
+                    if (liveBtn) {
+                        liveBtn.click();
+                        if (actionType === 'more') placeActionMenuNearShortcut(liveBtn, shortcut);
+                        return;
+                    }
                 }
                 btn.click(); // Фолбек на старую
+                if (actionType === 'more') placeActionMenuNearShortcut(btn, shortcut);
             });
             customContainer.appendChild(shortcut);
         });
+    }
+
+    // Меню «Інші дії», відкрите ярликом з бічної панелі, показується біля ярлика, а не під стрілкою на сторінці.
+    // PrimeNG вставляє меню в body (id — у aria-controls стрілки) і сам вирівнює його під стрілкою,
+    // тому поки меню відкрите, після кожного такого вирівнювання воно повертається до ярлика.
+    function placeActionMenuNearShortcut(trigger, shortcut) {
+        const overlayId = trigger.getAttribute('aria-controls');
+        const isOpen = overlay => overlay.isConnected && trigger.getAttribute('aria-expanded') !== 'false';
+        const place = overlay => {
+            const anchor = shortcut.getBoundingClientRect();
+            const width = overlay.offsetWidth;
+            const height = Math.max(overlay.offsetHeight, overlay.scrollHeight);
+            const left = Math.max(4, Math.min(anchor.right + 6, window.innerWidth - width - 4)) + window.scrollX;
+            const top = Math.max(4, Math.min(anchor.top, window.innerHeight - height - 4)) + window.scrollY;
+            const position = { 'inset-inline-start': `${Math.round(left)}px`, top: `${Math.round(top)}px`, 'margin-top': '0px', 'transform-origin': 'left top' };
+            for (const [name, value] of Object.entries(position)) {
+                if (overlay.style.getPropertyValue(name) !== value) overlay.style.setProperty(name, value);
+            }
+        };
+        let attempts = 0;
+        const attach = () => {
+            const overlay = overlayId ? document.getElementById(overlayId) : null;
+            if (!overlay) {
+                // Стрілка неактивна (не вибрано жодної заявки) або меню ще не відмальоване.
+                if (++attempts < 30) requestAnimationFrame(attach);
+                return;
+            }
+            place(overlay);
+            const observer = new MutationObserver(() => {
+                if (isOpen(overlay)) place(overlay);
+                else observer.disconnect();
+            });
+            observer.observe(overlay, { attributes: true, attributeFilter: ['style'] });
+            const watch = () => {
+                if (isOpen(overlay)) setTimeout(watch, 500);
+                else observer.disconnect();
+            };
+            watch();
+        };
+        requestAnimationFrame(attach);
     }
 
     // =================================ЯРЛЫКИ ОЧЕРЕДЕЙ===========================
@@ -320,8 +365,11 @@
     let requestLayoutDragCancel = null;
     let requestLayoutRefreshTimer = null;
 
-    // «Зберегти» массовой формы остаётся в её окне: левое меню относится к странице заявки.
-    function isRequestPageForm(element) { return !element.closest('app-mass-update-requests-page'); }
+    // Левое меню относится к самой странице заявки. Форма в отдельном окне — массовое редактирование,
+    // «Створити дочірню заявку» на вкладке «Зв'язані заявки» — оставляет «Зберегти» в своём окне.
+    function isRequestPageForm(element) {
+        return !element.closest('p-dialog, app-mass-update-requests-page, app-requests_link-tab');
+    }
 
     // Очередь в массовой форме подставляет отдел, но его поле остаётся заблокированным и не сохраняется:
     // заявка остаётся без нового отдела и выпадает из «Статистики». Поэтому отдел открывается вместе с очередью.
